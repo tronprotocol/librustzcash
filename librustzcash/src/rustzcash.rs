@@ -1398,7 +1398,10 @@ pub extern "system" fn librustzcash_sapling_output_proof(
     };
 
     // Initialize secure RNG
-    let mut rng = OsRng::new().expect("should be able to construct RNG");
+    let mut rng = match OsRng::new() {
+        Ok(rng) => rng,
+        Err(_) => return false,
+    };
 
     // The caller provides the commitment randomness for the output note
     let rcm = match Fs::from_repr(read_fs(&(unsafe { &*rcm })[..])) {
@@ -1610,7 +1613,10 @@ pub extern "system" fn librustzcash_sapling_spend_proof(
         None => return false,
     };
 
-    let mut rng = OsRng::new().expect("should be able to construct RNG");
+    let mut rng = match OsRng::new() {
+        Ok(rng) => rng,
+        Err(_) => return false,
+    };
 
     // We create the randomness of the value commitment
     let rcv = Fs::rand(&mut rng);
