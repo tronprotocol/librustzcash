@@ -203,9 +203,35 @@ pub fn create_random_proof<E, C, R, P: ParameterSource<E>>(
 
 pub fn create_proof<E, C, P: ParameterSource<E>>(
     circuit: C,
-    mut params: P,
+    params: P,
     r: E::Fr,
     s: E::Fr
+) -> Result<Proof<E>, SynthesisError>
+    where E: Engine, C: Circuit<E>
+{
+    create_proof_inner(circuit, params, r, s, None)
+}
+
+/// Prove using a caller-owned worker. Existing callers retain the original worker policy.
+pub fn create_random_proof_with_worker<E, C, R, P: ParameterSource<E>>(
+    circuit: C,
+    params: P,
+    rng: &mut R,
+    worker: &Worker
+) -> Result<Proof<E>, SynthesisError>
+    where E: Engine, C: Circuit<E>, R: Rng
+{
+    let r = rng.gen();
+    let s = rng.gen();
+    create_proof_inner(circuit, params, r, s, Some(worker))
+}
+
+fn create_proof_inner<E, C, P: ParameterSource<E>>(
+    circuit: C,
+    mut params: P,
+    r: E::Fr,
+    s: E::Fr,
+    supplied_worker: Option<&Worker>
 ) -> Result<Proof<E>, SynthesisError>
     where E: Engine, C: Circuit<E>
 {
@@ -232,7 +258,15 @@ pub fn create_proof<E, C, P: ParameterSource<E>>(
         );
     }
 
-    let worker = Worker::new();
+    // Preserve the original creation point and policy for existing/Sprout callers.
+    let owned_worker;
+    let worker = match supplied_worker {
+        Some(worker) => worker,
+        None => {
+            owned_worker = Worker::new();
+            &owned_worker
+        }
+    };
 
     let vk = params.get_vk(prover.input_assignment.len())?;
 

@@ -492,3 +492,22 @@ fn parallel_fft_consistency() {
 
     test_consistency::<Bls12, _>(rng);
 }
+
+#[test]
+fn limited_worker_fft_matches_legacy_and_round_trips() {
+    use pairing::bls12_381::Bls12;
+    let coefficients = (0..257).map(|i| Scalar::<Bls12>(
+        <Bls12 as Engine>::Fr::from_str(&i.to_string()).unwrap()
+    )).collect::<Vec<_>>();
+    let mut baseline = EvaluationDomain::from_coeffs(coefficients.clone()).unwrap();
+    baseline.fft(&Worker::new_with_cpus(2));
+    for threads in 1..5 {
+        let worker = Worker::new_limited(threads);
+        let mut actual = EvaluationDomain::from_coeffs(coefficients.clone()).unwrap();
+        let padded = actual.as_ref().to_vec();
+        actual.fft(&worker);
+        assert!(actual.as_ref() == baseline.as_ref());
+        actual.ifft(&worker);
+        assert!(actual.as_ref() == &padded[..]);
+    }
+}
