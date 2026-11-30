@@ -1,13 +1,16 @@
 extern crate bellman;
 extern crate blake2_rfc;
 extern crate byteorder;
+extern crate getrandom;
 extern crate libc;
 extern crate pairing;
 extern crate rand;
+extern crate rand_chacha;
 extern crate sapling_crypto;
 extern crate zip32;
 
 mod hashreader;
+mod rng;
 
 #[macro_use]
 extern crate lazy_static;
@@ -43,6 +46,7 @@ use blake2_rfc::blake2s::Blake2s;
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 
 use rand::{OsRng, Rand, Rng};
+use rng::OperationRng;
 use std::io::{self, BufReader};
 
 use libc::{c_char, c_uchar, int64_t, size_t, uint32_t, uint64_t};
@@ -67,6 +71,9 @@ pub mod equihash;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod entropy_tests;
 
 lazy_static! {
     static ref JUBJUB: JubjubBls12 = { JubjubBls12::new() };
@@ -410,8 +417,21 @@ fn test_gen_r() {
 /// Return 32 byte random scalar, uniformly.
 #[no_mangle]
 pub extern "system" fn librustzcash_sapling_generate_r(result: *mut [c_uchar; 32]) {
+    // The legacy void ABI cannot report failure. Fail closed rather than let a
+    // caller use unchanged bytes as fresh randomness. JNI uses the checked ABI.
+    assert!(librustzcash_sapling_generate_r_checked(result), "system entropy unavailable");
+}
+
+/// Generate a scalar without modifying the output if system entropy is unavailable.
+#[no_mangle]
+pub extern "system" fn librustzcash_sapling_generate_r_checked(
+    result: *mut [c_uchar; 32],
+) -> bool {
     // create random 64 byte buffer
-    let mut rng = OsRng::new().expect("should be able to construct RNG");
+    let mut rng = match OperationRng::new() {
+        Ok(rng) => rng,
+        Err(_) => return false,
+    };
     let mut buffer = [0u8; 64];
     for i in 0..buffer.len() {
         buffer[i] = rng.gen();
@@ -419,10 +439,12 @@ pub extern "system" fn librustzcash_sapling_generate_r(result: *mut [c_uchar; 32
 
     // reduce to uniform value
     let r = <Bls12 as JubjubEngine>::Fs::to_uniform(&buffer[..]);
-    let result = unsafe { &mut *result };
-    r.into_repr()
-        .write_le(&mut result[..])
-        .expect("result must be 32 bytes");
+    let mut bytes = [0u8; 32];
+    if r.into_repr().write_le(&mut bytes[..]).is_err() {
+        return false;
+    }
+    unsafe { *result = bytes };
+    true
 }
 
 // Private utility function to get Note from C parameters
@@ -1393,7 +1415,10 @@ pub extern "system" fn librustzcash_sapling_output_proof(
     };
 
     // Initialize secure RNG
-    let mut rng = OsRng::new().expect("should be able to construct RNG");
+    let mut rng = match OperationRng::new() {
+        Ok(rng) => rng,
+        Err(_) => return false,
+    };
 
     // The caller provides the commitment randomness for the output note
     let rcm = match Fs::from_repr(read_fs(&(unsafe { &*rcm })[..])) {
@@ -1498,7 +1523,10 @@ pub extern "system" fn librustzcash_sapling_spend_sig(
     (&mut data_to_be_signed[32..64]).copy_from_slice(&(unsafe { &*sighash })[..]);
 
     // Do the signing
-    let mut rng = OsRng::new().expect("should be able to construct RNG");
+    let mut rng = match OperationRng::new() {
+        Ok(rng) => rng,
+        Err(_) => return false,
+    };
     let sig = rsk.sign(
         &data_to_be_signed,
         &mut rng,
@@ -1559,7 +1587,10 @@ pub extern "system" fn librustzcash_sapling_binding_sig(
     (&mut data_to_be_signed[32..64]).copy_from_slice(&(unsafe { &*sighash })[..]);
 
     // Sign
-    let mut rng = OsRng::new().expect("should be able to construct RNG");
+    let mut rng = match OperationRng::new() {
+        Ok(rng) => rng,
+        Err(_) => return false,
+    };
     let sig = bsk.sign(
         &data_to_be_signed,
         &mut rng,
@@ -1590,7 +1621,10 @@ pub extern "system" fn librustzcash_sapling_spend_proof(
     zkproof: *mut [c_uchar; GROTH_PROOF_SIZE],
 ) -> bool {
 
-    let mut rng = OsRng::new().expect("should be able to construct RNG");
+    let mut rng = match OperationRng::new() {
+        Ok(rng) => rng,
+        Err(_) => return false,
+    };
 
     // We create the randomness of the value commitment
     let rcv = Fs::rand(&mut rng);
