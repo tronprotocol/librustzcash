@@ -398,3 +398,25 @@ fn test_xordemo() {
         &[Fr::one()]
     ).unwrap());
 }
+
+#[test]
+fn limited_worker_preserves_proof_for_fixed_randomness() {
+    use rand::{SeedableRng, XorShiftRng};
+    use super::{create_random_proof, create_random_proof_with_worker};
+    use ::multicore::Worker;
+    let circuit = || XORDemo::<DummyEngine> { a: Some(true), b: Some(false), _marker: PhantomData };
+    let params = generate_parameters(
+        circuit(), Fr::one(), Fr::one(), Fr::from_str("48577").unwrap(),
+        Fr::from_str("22580").unwrap(), Fr::from_str("53332").unwrap(),
+        Fr::from_str("5481").unwrap(), Fr::from_str("3673").unwrap()
+    ).unwrap();
+    let mut rng = XorShiftRng::from_seed([1, 2, 3, 4]);
+    let expected = create_random_proof(circuit(), &params, &mut rng).unwrap();
+    for threads in 1..5 {
+        let mut rng = XorShiftRng::from_seed([1, 2, 3, 4]);
+        let worker = Worker::new_limited(threads);
+        let actual = create_random_proof_with_worker(circuit(), &params, &mut rng, &worker).unwrap();
+        assert!(actual == expected);
+        assert!(verify_proof(&prepare_verifying_key(&params.vk), &actual, &[Fr::one()]).unwrap());
+    }
+}

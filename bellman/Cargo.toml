@@ -19,4 +19,5 @@ pairing = { path = "../pairing" }
 byteorder = "1"
 
 [features]
+ffi-panic-test = []
 default = []
