@@ -68,6 +68,9 @@ pub mod equihash;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod verification_tests;
+
 lazy_static! {
     static ref JUBJUB: JubjubBls12 = { JubjubBls12::new() };
 }
@@ -654,14 +657,9 @@ pub extern "system" fn librustzcash_sapling_check_spend(
         return false;
     }
 
-    // Accumulate the value commitment in the context
-    {
-        let mut tmp = cv.clone();
-        tmp = tmp.add(&unsafe { &*ctx }.bvk, &JUBJUB);
-
-        // Update the context
-        unsafe { &mut *ctx }.bvk = tmp;
-    }
+    // Prepare the accumulated commitment without mutating the caller's context.
+    // Commit it only after every signature/proof check has succeeded.
+    let next_bvk = cv.add(&unsafe { &*ctx }.bvk, &JUBJUB);
 
     // Deserialize the anchor, which should be an element
     // of Fr.
@@ -742,7 +740,10 @@ pub extern "system" fn librustzcash_sapling_check_spend(
         &public_input[..],
     ) {
         // No error, and proof verification successful
-        Ok(true) => true,
+        Ok(true) => {
+            unsafe { &mut *ctx }.bvk = next_bvk;
+            true
+        }
 
         // Any other case
         _ => false,
@@ -873,15 +874,10 @@ pub extern "system" fn librustzcash_sapling_check_output(
         return false;
     }
 
-    // Accumulate the value commitment in the context
-    {
-        let mut tmp = cv.clone();
-        tmp = tmp.negate(); // Outputs subtract from the total.
-        tmp = tmp.add(&unsafe { &*ctx }.bvk, &JUBJUB);
-
-        // Update the context
-        unsafe { &mut *ctx }.bvk = tmp;
-    }
+    // Prepare the accumulated commitment without mutating the caller's context.
+    // Commit it only after every signature/proof check has succeeded.
+    // Outputs subtract from the total.
+    let next_bvk = cv.negate().add(&unsafe { &*ctx }.bvk, &JUBJUB);
 
     // Deserialize the commitment, which should be an element
     // of Fr.
@@ -927,7 +923,10 @@ pub extern "system" fn librustzcash_sapling_check_output(
         &public_input[..],
     ) {
         // No error, and proof verification successful
-        Ok(true) => true,
+        Ok(true) => {
+            unsafe { &mut *ctx }.bvk = next_bvk;
+            true
+        }
 
         // Any other case
         _ => false,

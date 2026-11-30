@@ -137,6 +137,7 @@ extern "C" {
 
     /// Check the validity of a Sapling Spend description,
     /// accumulating the value commitment into the context.
+    /// On false, the verification context is unchanged.
     bool librustzcash_sapling_check_spend(
         void *ctx,
         const unsigned char *cv,
@@ -150,6 +151,7 @@ extern "C" {
 
     /// Check the validity of a Sapling Output description,
     /// accumulating the value commitment into the context.
+    /// On false, the verification context is unchanged.
     bool librustzcash_sapling_check_output(
         void *ctx,
         const unsigned char *cv,
