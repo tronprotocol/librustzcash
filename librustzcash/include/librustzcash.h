@@ -54,15 +54,27 @@ extern "C" {
     );
 
     /// Computes a merkle tree hash for a given depth.
-    /// The `depth` parameter should not be larger than
-    /// 62.
+    /// Legacy void ABI: invalid depth aborts the process. Use the checked entry
+    /// point below to handle invalid inputs. Valid depth is 0 through 62.
     ///
-    /// `a` and `b` each must be of length 32, and must each
-    /// be scalars of BLS12-381.
+    /// `a` and `b` each must address 32 readable bytes. As in the original
+    /// implementation, inputs are consumed as bit strings, without a canonical
+    /// scalar encoding check.
     ///
     /// The result of the merkle tree hash is placed in
     /// `result`, which must also be of length 32.
     void librustzcash_merkle_hash(
+        size_t depth,
+        const unsigned char *a,
+        const unsigned char *b,
+        unsigned char *result
+    );
+
+    /// Returns false for depth >= 63 or a null pointer; output is unchanged.
+    /// Non-null pointers must each address 32 readable/writable bytes as
+    /// appropriate. The result may alias either input. Raw input-bit handling
+    /// and valid-depth outputs are identical to the legacy implementation.
+    bool librustzcash_merkle_hash_checked(
         size_t depth,
         const unsigned char *a,
         const unsigned char *b,
