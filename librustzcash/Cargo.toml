@@ -26,3 +26,7 @@ zip32 = { path = "../zip32" }
 [dependencies.blake2-rfc]
 git = "https://github.com/gtank/blake2-rfc"
 rev = "7a5b5fc99ae483a0043db7547fb79a6fa44b88a9"
+
+[features]
+# Test artifacts only; never enable in distributed libraries.
+ffi-panic-test = ["bellman/ffi-panic-test"]

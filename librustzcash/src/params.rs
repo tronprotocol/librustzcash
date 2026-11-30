@@ -74,6 +74,9 @@ impl ParameterStore {
         let output = load_parameters(output_path, &output_hash)?;
         let spend_vk = prepare_verifying_key(&spend.vk);
         let output_vk = prepare_verifying_key(&output.vk);
+        // A panic here must leave no published parameters. The poisoned store
+        // deliberately rejects subsequent use until the process is restarted.
+        super::boundary::checkpoint(6);
         *state = Some(Arc::new(SaplingParameters {
             spend,
             output,

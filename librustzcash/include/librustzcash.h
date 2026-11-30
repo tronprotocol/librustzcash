@@ -10,13 +10,42 @@ extern "C" {
     typedef uint8_t codeunit;
 #endif
 
+    enum librustzcash_ffi_error {
+        LIBRUSTZCASH_FFI_OK = 0,
+        LIBRUSTZCASH_FFI_PANIC = 1,
+        LIBRUSTZCASH_FFI_INVALID_ARGUMENT = 2
+    };
+
+    /// Checked and non-void Sapling/ZIP32/utility entries contain unwinding Rust
+    /// panics and reset this calling-thread status. Legacy void entries remain
+    /// fatal on failure: use their checked replacements for recovery.
+    /// Equihash and Sprout are outside this contract.
+    /// After EVERY recoverable call, bindings must read this status
+    /// before invoking another entry and must propagate nonzero as failure.
+    /// Reading clears it. Panic fallbacks are false, null, or INIT_PANIC.
+    /// Output arrays and mutable contexts are committed only on success.
+    /// Non-null pointers still require valid storage and exclusive context use.
+    uint32_t librustzcash_take_last_error();
+
     void librustzcash_to_scalar(const unsigned char *input, unsigned char *result);
+
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_to_scalar_checked(const unsigned char *input, unsigned char *result);
 
     void librustzcash_ask_to_ak(const unsigned char *ask, unsigned char *result);
 
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_ask_to_ak_checked(const unsigned char *ask, unsigned char *result);
+
     void librustzcash_nsk_to_nk(const unsigned char *nsk, unsigned char *result);
 
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_nsk_to_nk_checked(const unsigned char *nsk, unsigned char *result);
+
     void librustzcash_crh_ivk(const unsigned char *ak, const unsigned char *nk, unsigned char *result);
+
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_crh_ivk_checked(const unsigned char *ak, const unsigned char *nk, unsigned char *result);
 
     bool librustzcash_check_diversifier(const unsigned char *diversifier);
 
@@ -41,13 +70,15 @@ extern "C" {
         LIBRUSTZCASH_INIT_HASH_MISMATCH = 4,
         LIBRUSTZCASH_INIT_INVALID_PARAMETERS = 5,
         LIBRUSTZCASH_INIT_ALREADY_INITIALIZED = 6,
-        LIBRUSTZCASH_INIT_UNAVAILABLE = 7
+        LIBRUSTZCASH_INIT_UNAVAILABLE = 7,
+        LIBRUSTZCASH_INIT_PANIC = 8
     };
 
     /// Loads Sapling parameters and publishes both parameter sets and their
     /// verification keys together. Returns a librustzcash_init_status value.
     /// Expected input, I/O, hash and parsing failures return an error, not panic.
-    /// Failure publishes nothing and permits retry; an existing set is retained.
+    /// Expected failure publishes nothing and permits retry; an existing set is
+    /// retained. A panic during loading poisons the store: restart is required.
     /// Concurrent initialization is serialized. Repeating the same hash pair is
     /// successful without reopening files; a different pair is rejected.
     /// Each file is limited to 64 MiB, including its transcript. Its complete
@@ -87,6 +118,11 @@ extern "C" {
         unsigned char *result
     );
 
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_tree_uncommitted_checked(
+        unsigned char *result
+    );
+
     /// Computes a merkle tree hash for a given depth.
     /// The `depth` parameter should not be larger than
     /// 62.
@@ -97,6 +133,14 @@ extern "C" {
     /// The result of the merkle tree hash is placed in
     /// `result`, which must also be of length 32.
     void librustzcash_merkle_hash(
+        size_t depth,
+        const unsigned char *a,
+        const unsigned char *b,
+        unsigned char *result
+    );
+
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_merkle_hash_checked(
         size_t depth,
         const unsigned char *a,
         const unsigned char *b,
@@ -164,6 +208,9 @@ extern "C" {
     /// Frees a Sapling proving context returned from
     /// `librustzcash_sapling_proving_ctx_init`.
     void librustzcash_sapling_proving_ctx_free(void *);
+
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_sapling_proving_ctx_free_checked(void *);
 
     /// Creates a Sapling verification context. Please free this
     /// when you're done.
@@ -239,6 +286,9 @@ extern "C" {
     /// `librustzcash_sapling_verification_ctx_init`.
     void librustzcash_sapling_verification_ctx_free(void *);
 
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_sapling_verification_ctx_free_checked(void *);
+
     /// Compute a Sapling nullifier.
     ///
     /// The `diversifier` parameter must be 11 bytes in length.
@@ -298,6 +348,11 @@ extern "C" {
         unsigned char *result
     );
 
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_sapling_generate_r_checked(
+        unsigned char *result
+    );
+
     /// Sprout JoinSplit proof generation.
     void librustzcash_sprout_prove(
         unsigned char *proof_out,
@@ -352,8 +407,22 @@ extern "C" {
         unsigned char *xsk_master
     );
 
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_zip32_xsk_master_checked(
+        const unsigned char *seed,
+        size_t seedlen,
+        unsigned char *xsk_master
+    );
+
     /// Derive a child ExtendedSpendingKey from a parent.
     void librustzcash_zip32_xsk_derive(
+        const unsigned char *xsk_parent,
+        uint32_t i,
+        unsigned char *xsk_i
+    );
+
+    /// Recoverable variant: false on failure; also inspect take_last_error().
+    bool librustzcash_zip32_xsk_derive_checked(
         const unsigned char *xsk_parent,
         uint32_t i,
         unsigned char *xsk_i

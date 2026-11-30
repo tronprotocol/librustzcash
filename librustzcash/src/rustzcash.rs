@@ -8,6 +8,11 @@ extern crate sapling_crypto;
 extern crate zip32;
 
 mod params;
+mod boundary;
+mod ffi;
+pub use ffi::*;
+#[cfg(test)]
+mod boundary_tests;
 
 #[macro_use]
 extern crate lazy_static;
@@ -128,33 +133,9 @@ type InitCodeUnit = u8;
 #[cfg(target_os = "windows")]
 type InitCodeUnit = u16;
 
-/// Legacy ABI: callers cannot observe errors, so failure must remain fatal.
-/// JNI callers must migrate to the checked entry point before handling failures.
-#[no_mangle]
-pub extern "system" fn librustzcash_init_zksnark_params(
-    spend_path: *const InitCodeUnit,
-    spend_path_len: usize,
-    spend_hash: *const c_char,
-    output_path: *const InitCodeUnit,
-    output_path_len: usize,
-    output_hash: *const c_char,
-) {
-    if let Err(error) = initialize_parameters_from_ffi(
-        spend_path,
-        spend_path_len,
-        spend_hash,
-        output_path,
-        output_path_len,
-        output_hash,
-    ) {
-        panic!("Sapling parameter initialization failed: {:?}", error);
-    }
-}
-
 /// Return zero on success or a LIBRUSTZCASH_INIT_* error code. No state is
 /// published on failure. See the C header for pointer and repeat-call contracts.
-#[no_mangle]
-pub extern "system" fn librustzcash_init_zksnark_params_checked(
+fn librustzcash_init_zksnark_params_checked_impl(
     spend_path: *const InitCodeUnit,
     spend_path_len: usize,
     spend_hash: *const c_char,
@@ -220,8 +201,7 @@ fn initialize_parameters_from_ffi(
     SAPLING_PARAMETERS.initialize(spend_path, spend_hash, output_path, output_hash)
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_tree_uncommitted(result: *mut [c_uchar; 32]) {
+fn librustzcash_tree_uncommitted_impl(result: *mut [c_uchar; 32]) -> () {
     let tmp = sapling_crypto::primitives::Note::<Bls12>::uncommitted().into_repr();
 
     // Should be okay, caller is responsible for ensuring the pointer
@@ -231,13 +211,12 @@ pub extern "system" fn librustzcash_tree_uncommitted(result: *mut [c_uchar; 32])
     write_le(tmp, &mut result[..]);
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_merkle_hash(
+fn librustzcash_merkle_hash_impl(
     depth: size_t,
     a: *const [c_uchar; 32],
     b: *const [c_uchar; 32],
     result: *mut [c_uchar; 32],
-) {
+) -> () {
     // Should be okay, because caller is responsible for ensuring
     // the pointer is a valid pointer to 32 bytes, and that is the
     // size of the representation
@@ -277,11 +256,10 @@ pub extern "system" fn librustzcash_merkle_hash(
     write_le(tmp, &mut result[..]);
 }
 
-#[no_mangle] // ToScalar
-pub extern "system" fn librustzcash_to_scalar(
+fn librustzcash_to_scalar_impl(
     input: *const [c_uchar; 64],
     result: *mut [c_uchar; 32],
-) {
+) -> () {
     // Should be okay, because caller is responsible for ensuring
     // the pointer is a valid pointer to 32 bytes, and that is the
     // size of the representation
@@ -294,11 +272,10 @@ pub extern "system" fn librustzcash_to_scalar(
         .expect("length is 32 bytes");
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_ask_to_ak(
+fn librustzcash_ask_to_ak_impl(
     ask: *const [c_uchar; 32],
     result: *mut [c_uchar; 32],
-) {
+) -> () {
     let ask = unsafe { &*ask };
     let ak = fixed_scalar_mult(ask, FixedGenerators::SpendingKeyGenerator);
 
@@ -307,11 +284,10 @@ pub extern "system" fn librustzcash_ask_to_ak(
     ak.write(&mut result[..]).expect("length is 32 bytes");
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_nsk_to_nk(
+fn librustzcash_nsk_to_nk_impl(
     nsk: *const [c_uchar; 32],
     result: *mut [c_uchar; 32],
-) {
+) -> () {
     let nsk = unsafe { &*nsk };
     let nk = fixed_scalar_mult(nsk, FixedGenerators::ProofGenerationKey);
 
@@ -320,12 +296,11 @@ pub extern "system" fn librustzcash_nsk_to_nk(
     nk.write(&mut result[..]).expect("length is 32 bytes");
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_crh_ivk(
+fn librustzcash_crh_ivk_impl(
     ak: *const [c_uchar; 32],
     nk: *const [c_uchar; 32],
     result: *mut [c_uchar; 32],
-) {
+) -> () {
     let ak = unsafe { &*ak };
     let nk = unsafe { &*nk };
 
@@ -342,14 +317,12 @@ pub extern "system" fn librustzcash_crh_ivk(
     result.copy_from_slice(&h);
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_check_diversifier(diversifier: *const [c_uchar; 11]) -> bool {
+fn librustzcash_check_diversifier_impl(diversifier: *const [c_uchar; 11]) -> bool {
     let diversifier = sapling_crypto::primitives::Diversifier(unsafe { *diversifier });
     diversifier.g_d::<Bls12>(&JUBJUB).is_some()
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_ivk_to_pkd(
+fn librustzcash_ivk_to_pkd_impl(
     ivk: *const [c_uchar; 32],
     diversifier: *const [c_uchar; 11],
     result: *mut [c_uchar; 32],
@@ -389,8 +362,7 @@ fn test_gen_r() {
 }
 
 /// Return 32 byte random scalar, uniformly.
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_generate_r(result: *mut [c_uchar; 32]) {
+fn librustzcash_sapling_generate_r_impl(result: *mut [c_uchar; 32]) -> () {
     // create random 64 byte buffer
     let mut rng = OsRng::new().expect("should be able to construct RNG");
     let mut buffer = [0u8; 64];
@@ -446,8 +418,7 @@ fn priv_get_note(
 }
 
 /// Compute Sapling note nullifier.
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_compute_nf(
+fn librustzcash_sapling_compute_nf_impl(
     diversifier: *const [c_uchar; 11],
     pk_d: *const [c_uchar; 32],
     value: uint64_t,
@@ -491,8 +462,7 @@ pub extern "system" fn librustzcash_sapling_compute_nf(
 }
 
 /// Compute Sapling note commitment.
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_compute_cm(
+fn librustzcash_sapling_compute_cm_impl(
     diversifier: *const [c_uchar; 11],
     pk_d: *const [c_uchar; 32],
     value: uint64_t,
@@ -510,8 +480,7 @@ pub extern "system" fn librustzcash_sapling_compute_cm(
     true
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_ka_agree(
+fn librustzcash_sapling_ka_agree_impl(
     p: *const [c_uchar; 32],
     sk: *const [c_uchar; 32],
     result: *mut [c_uchar; 32],
@@ -541,8 +510,7 @@ pub extern "system" fn librustzcash_sapling_ka_agree(
     true
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_ka_derivepublic(
+fn librustzcash_sapling_ka_derivepublic_impl(
     diversifier: *const [c_uchar; 11],
     esk: *const [c_uchar; 32],
     result: *mut [c_uchar; 32],
@@ -589,12 +557,14 @@ pub extern "system" fn librustzcash_eh_isvalid(
     equihash::is_valid_solution(n, k, rs_input, rs_nonce, rs_soln)
 }
 
+#[derive(Clone)]
 pub struct SaplingVerificationContext {
+    // FFI transactions clone this owned value, then replace it only on success.
+    // Revisit unwind safety if adding shared/interior-mutable fields or Drop.
     bvk: edwards::Point<Bls12, Unknown>,
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_verification_ctx_init(
+fn librustzcash_sapling_verification_ctx_init_impl(
 ) -> *mut SaplingVerificationContext {
     let ctx = Box::new(SaplingVerificationContext {
         bvk: edwards::Point::zero(),
@@ -603,10 +573,9 @@ pub extern "system" fn librustzcash_sapling_verification_ctx_init(
     Box::into_raw(ctx)
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_verification_ctx_free(
+fn librustzcash_sapling_verification_ctx_free_impl(
     ctx: *mut SaplingVerificationContext,
-) {
+) -> () {
     drop(unsafe { Box::from_raw(ctx) });
 }
 
@@ -614,8 +583,7 @@ const GROTH_PROOF_SIZE: usize = 48 // π_A
     + 96 // π_B
     + 48; // π_C
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_check_spend(
+fn librustzcash_sapling_check_spend_impl(
     ctx: *mut SaplingVerificationContext,
     cv: *const [c_uchar; 32],
     anchor: *const [c_uchar; 32],
@@ -735,8 +703,7 @@ pub extern "system" fn librustzcash_sapling_check_spend(
     }
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_check_spend_new(
+fn librustzcash_sapling_check_spend_new_impl(
     cv: *const [c_uchar; 32],
     anchor: *const [c_uchar; 32],
     nullifier: *const [c_uchar; 32],
@@ -846,8 +813,7 @@ pub extern "system" fn librustzcash_sapling_check_spend_new(
     }
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_check_output(
+fn librustzcash_sapling_check_output_impl(
     ctx: *mut SaplingVerificationContext,
     cv: *const [c_uchar; 32],
     cm: *const [c_uchar; 32],
@@ -930,8 +896,7 @@ pub extern "system" fn librustzcash_sapling_check_output(
     }
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_check_output_new(
+fn librustzcash_sapling_check_output_new_impl(
     cv: *const [c_uchar; 32],
     cm: *const [c_uchar; 32],
     epk: *const [c_uchar; 32],
@@ -1029,8 +994,7 @@ fn compute_value_balance(value: int64_t) -> Option<edwards::Point<Bls12, Unknown
     Some(value_balance.into())
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_final_check(
+fn librustzcash_sapling_final_check_impl(
     ctx: *mut SaplingVerificationContext,
     value_balance: int64_t,
     binding_sig: *const [c_uchar; 64],
@@ -1075,8 +1039,7 @@ pub extern "system" fn librustzcash_sapling_final_check(
     true
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_final_check_new(
+fn librustzcash_sapling_final_check_new_impl(
     value_balance: int64_t,
     binding_sig: *const [c_uchar; 64],
     sighash_value: *const [c_uchar; 32],
@@ -1350,13 +1313,14 @@ pub extern "system" fn librustzcash_sprout_verify(
     }
 }
 
+#[derive(Clone)]
 pub struct SaplingProvingContext {
+    // Both fields are owned values: a cloned context shares no mutable state.
     bsk: Fs,
     bvk: edwards::Point<Bls12, Unknown>,
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_output_proof(
+fn librustzcash_sapling_output_proof_impl(
     ctx: *mut SaplingProvingContext,
     esk: *const [c_uchar; 32],
     diversifier: *const [c_uchar; 11],
@@ -1470,8 +1434,7 @@ pub extern "system" fn librustzcash_sapling_output_proof(
     true
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_spend_sig(
+fn librustzcash_sapling_spend_sig_impl(
     ask: *const [c_uchar; 32],
     ar: *const [c_uchar; 32],
     sighash: *const [c_uchar; 32],
@@ -1519,8 +1482,7 @@ pub extern "system" fn librustzcash_sapling_spend_sig(
     true
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_binding_sig(
+fn librustzcash_sapling_binding_sig_impl(
     ctx: *const SaplingProvingContext,
     value_balance: int64_t,
     sighash: *const [c_uchar; 32],
@@ -1580,8 +1542,7 @@ pub extern "system" fn librustzcash_sapling_binding_sig(
     true
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_spend_proof(
+fn librustzcash_sapling_spend_proof_impl(
     ctx: *mut SaplingProvingContext,
     ak: *const [c_uchar; 32],
     nsk: *const [c_uchar; 32],
@@ -1836,8 +1797,7 @@ pub extern "system" fn librustzcash_sapling_spend_proof(
     true
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_proving_ctx_init() -> *mut SaplingProvingContext {
+fn librustzcash_sapling_proving_ctx_init_impl() -> *mut SaplingProvingContext {
     let ctx = Box::new(SaplingProvingContext {
         bsk: Fs::zero(),
         bvk: edwards::Point::zero(),
@@ -1846,17 +1806,15 @@ pub extern "system" fn librustzcash_sapling_proving_ctx_init() -> *mut SaplingPr
     Box::into_raw(ctx)
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_sapling_proving_ctx_free(ctx: *mut SaplingProvingContext) {
+fn librustzcash_sapling_proving_ctx_free_impl(ctx: *mut SaplingProvingContext) -> () {
     drop(unsafe { Box::from_raw(ctx) });
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_zip32_xsk_master(
+fn librustzcash_zip32_xsk_master_impl(
     seed: *const c_uchar,
     seedlen: size_t,
     xsk_master: *mut [c_uchar; 169],
-) {
+) -> () {
     let seed = unsafe { std::slice::from_raw_parts(seed, seedlen) };
 
     let xsk = zip32::ExtendedSpendingKey::master(seed);
@@ -1865,12 +1823,11 @@ pub extern "system" fn librustzcash_zip32_xsk_master(
         .expect("should be able to serialize an ExtendedSpendingKey");
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_zip32_xsk_derive(
+fn librustzcash_zip32_xsk_derive_impl(
     xsk_parent: *const [c_uchar; 169],
     i: uint32_t,
     xsk_i: *mut [c_uchar; 169],
-) {
+) -> () {
     let xsk_parent = zip32::ExtendedSpendingKey::read(&unsafe { *xsk_parent }[..])
         .expect("valid ExtendedSpendingKey");
     let i = zip32::ChildIndex::from_index(i);
@@ -1881,8 +1838,7 @@ pub extern "system" fn librustzcash_zip32_xsk_derive(
         .expect("should be able to serialize an ExtendedSpendingKey");
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_zip32_xfvk_derive(
+fn librustzcash_zip32_xfvk_derive_impl(
     xfvk_parent: *const [c_uchar; 169],
     i: uint32_t,
     xfvk_i: *mut [c_uchar; 169],
@@ -1902,8 +1858,7 @@ pub extern "system" fn librustzcash_zip32_xfvk_derive(
     true
 }
 
-#[no_mangle]
-pub extern "system" fn librustzcash_zip32_xfvk_address(
+fn librustzcash_zip32_xfvk_address_impl(
     xfvk: *const [c_uchar; 169],
     j: *const [c_uchar; 11],
     j_ret: *mut [c_uchar; 11],
