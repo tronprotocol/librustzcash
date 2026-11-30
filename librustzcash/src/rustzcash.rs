@@ -68,6 +68,9 @@ pub mod equihash;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod merkle_tests;
+
 lazy_static! {
     static ref JUBJUB: JubjubBls12 = { JubjubBls12::new() };
 }
@@ -250,6 +253,7 @@ pub extern "system" fn librustzcash_tree_uncommitted(result: *mut [c_uchar; 32])
     write_le(tmp, &mut result[..]);
 }
 
+/// Legacy void ABI: invalid inputs remain fatal rather than appear successful.
 #[no_mangle]
 pub extern "system" fn librustzcash_merkle_hash(
     depth: size_t,
@@ -257,6 +261,23 @@ pub extern "system" fn librustzcash_merkle_hash(
     b: *const [c_uchar; 32],
     result: *mut [c_uchar; 32],
 ) {
+    assert!(
+        librustzcash_merkle_hash_checked(depth, a, b, result),
+        "invalid Merkle hash depth or null pointer"
+    );
+}
+
+/// Hash at depth 0..62. Rejected inputs leave output unchanged.
+#[no_mangle]
+pub extern "system" fn librustzcash_merkle_hash_checked(
+    depth: size_t,
+    a: *const [c_uchar; 32],
+    b: *const [c_uchar; 32],
+    result: *mut [c_uchar; 32],
+) -> bool {
+    if depth >= 63 || a.is_null() || b.is_null() || result.is_null() {
+        return false;
+    }
     // Should be okay, because caller is responsible for ensuring
     // the pointer is a valid pointer to 32 bytes, and that is the
     // size of the representation
@@ -289,11 +310,12 @@ pub extern "system" fn librustzcash_merkle_hash(
         .0
         .into_repr();
 
-    // Should be okay, caller is responsible for ensuring the pointer
-    // is a valid pointer to 32 bytes that can be mutated.
-    let result = unsafe { &mut *result };
-
-    write_le(tmp, &mut result[..]);
+    // Stage the complete result before writing caller storage. The temporary
+    // input references above have ended, so output may alias either input.
+    let mut bytes = [0; 32];
+    write_le(tmp, &mut bytes[..]);
+    unsafe { *result = bytes };
+    true
 }
 
 #[no_mangle] // ToScalar
