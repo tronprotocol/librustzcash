@@ -259,8 +259,14 @@ extern "C" {
     );
 
     /// Generate uniformly random scalar in Jubjub.
-    /// The result is of length 32.
+    /// The result is of length 32. Legacy void wrapper: aborts on failure.
+    /// Use the checked entry point to handle entropy failures without aborting.
     void librustzcash_sapling_generate_r(
+        unsigned char *result
+    );
+
+    /// Returns false if system entropy is unavailable. On false, result is unchanged.
+    bool librustzcash_sapling_generate_r_checked(
         unsigned char *result
     );
 
