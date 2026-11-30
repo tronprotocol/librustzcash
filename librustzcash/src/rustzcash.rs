@@ -7,7 +7,7 @@ extern crate rand;
 extern crate sapling_crypto;
 extern crate zip32;
 
-mod hashreader;
+mod params;
 
 #[macro_use]
 extern crate lazy_static;
@@ -34,7 +34,7 @@ use sapling_crypto::circuit::sprout::{self, TREE_DEPTH as SPROUT_TREE_DEPTH};
 const SAPLING_TREE_DEPTH: usize = 32;
 
 use bellman::groth16::{
-    create_random_proof, prepare_verifying_key, verify_proof, Parameters, PreparedVerifyingKey,
+    create_random_proof, verify_proof, Parameters, PreparedVerifyingKey,
     Proof,
 };
 
@@ -43,13 +43,14 @@ use blake2_rfc::blake2s::Blake2s;
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 
 use rand::{OsRng, Rand, Rng};
-use std::io::{self, BufReader};
+use std::io::BufReader;
 
 use libc::{c_char, c_uchar, int64_t, size_t, uint32_t, uint64_t};
 use std::ffi::CStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::slice;
+use params::{InitError, ParameterStore};
 
 #[cfg(not(target_os = "windows"))]
 use std::ffi::OsStr;
@@ -70,14 +71,11 @@ mod tests;
 
 lazy_static! {
     static ref JUBJUB: JubjubBls12 = { JubjubBls12::new() };
+    static ref SAPLING_PARAMETERS: ParameterStore = ParameterStore::new();
 }
 
-static mut SAPLING_SPEND_VK: Option<PreparedVerifyingKey<Bls12>> = None;
-static mut SAPLING_OUTPUT_VK: Option<PreparedVerifyingKey<Bls12>> = None;
 static mut SPROUT_GROTH16_VK: Option<PreparedVerifyingKey<Bls12>> = None;
 
-static mut SAPLING_SPEND_PARAMS: Option<Parameters<Bls12>> = None;
-static mut SAPLING_OUTPUT_PARAMS: Option<Parameters<Bls12>> = None;
 static mut SPROUT_GROTH16_PARAMS_PATH: Option<PathBuf> = None;
 
 fn is_small_order<Order>(p: &edwards::Point<Bls12, Order>) -> bool {
@@ -126,117 +124,100 @@ fn fixed_scalar_mult(from: &[u8], p_g: FixedGenerators) -> edwards::Point<Bls12,
 }
 
 #[cfg(not(target_os = "windows"))]
+type InitCodeUnit = u8;
+#[cfg(target_os = "windows")]
+type InitCodeUnit = u16;
+
+/// Legacy ABI: callers cannot observe errors, so failure must remain fatal.
+/// JNI callers must migrate to the checked entry point before handling failures.
 #[no_mangle]
 pub extern "system" fn librustzcash_init_zksnark_params(
-    spend_path: *const u8,
+    spend_path: *const InitCodeUnit,
     spend_path_len: usize,
     spend_hash: *const c_char,
-    output_path: *const u8,
+    output_path: *const InitCodeUnit,
     output_path_len: usize,
-    output_hash: *const c_char
+    output_hash: *const c_char,
 ) {
-    let spend_path = Path::new(OsStr::from_bytes(unsafe {
-        slice::from_raw_parts(spend_path, spend_path_len)
-    }));
-    let output_path = Path::new(OsStr::from_bytes(unsafe {
-        slice::from_raw_parts(output_path, output_path_len)
-    }));
-    init_zksnark_params(
+    if let Err(error) = initialize_parameters_from_ffi(
         spend_path,
+        spend_path_len,
         spend_hash,
         output_path,
-        output_hash
-    )
+        output_path_len,
+        output_hash,
+    ) {
+        panic!("Sapling parameter initialization failed: {:?}", error);
+    }
 }
 
-#[cfg(target_os = "windows")]
+/// Return zero on success or a LIBRUSTZCASH_INIT_* error code. No state is
+/// published on failure. See the C header for pointer and repeat-call contracts.
 #[no_mangle]
-pub extern "system" fn librustzcash_init_zksnark_params(
-    spend_path: *const u16,
+pub extern "system" fn librustzcash_init_zksnark_params_checked(
+    spend_path: *const InitCodeUnit,
     spend_path_len: usize,
     spend_hash: *const c_char,
-    output_path: *const u16,
+    output_path: *const InitCodeUnit,
     output_path_len: usize,
-    output_hash: *const c_char
-) {
-    let spend_path =
-        OsString::from_wide(unsafe { slice::from_raw_parts(spend_path, spend_path_len) });
-    let output_path =
-        OsString::from_wide(unsafe { slice::from_raw_parts(output_path, output_path_len) });
-
-    init_zksnark_params(
-        Path::new(&spend_path),
+    output_hash: *const c_char,
+) -> u32 {
+    match initialize_parameters_from_ffi(
+        spend_path,
+        spend_path_len,
         spend_hash,
-        Path::new(&output_path),
-        output_hash
-    )
+        output_path,
+        output_path_len,
+        output_hash,
+    ) {
+        Ok(()) => 0,
+        Err(error) => error as u32,
+    }
 }
 
-fn init_zksnark_params(
-    spend_path: &Path,
+fn initialize_parameters_from_ffi(
+    spend_path: *const InitCodeUnit,
+    spend_path_len: usize,
     spend_hash: *const c_char,
-    output_path: &Path,
-    output_hash: *const c_char
-) {
-    // Initialize jubjub parameters here
+    output_path: *const InitCodeUnit,
+    output_path_len: usize,
+    output_hash: *const c_char,
+) -> Result<(), InitError> {
+    let max_units = (isize::MAX as usize) / std::mem::size_of::<InitCodeUnit>();
+    if spend_path.is_null()
+        || output_path.is_null()
+        || spend_hash.is_null()
+        || output_hash.is_null()
+        || spend_path_len == 0
+        || output_path_len == 0
+        || spend_path_len > max_units
+        || output_path_len > max_units
+    {
+        return Err(InitError::InvalidArgument);
+    }
+    // As with other FFI entry points, non-null pointers must refer to valid
+    // readable storage; hash strings must be NUL-terminated by the caller.
+    let spend_hash = params::decode_hash(unsafe { CStr::from_ptr(spend_hash) }.to_bytes())?;
+    let output_hash = params::decode_hash(unsafe { CStr::from_ptr(output_hash) }.to_bytes())?;
+    let spend_units = unsafe { slice::from_raw_parts(spend_path, spend_path_len) };
+    let output_units = unsafe { slice::from_raw_parts(output_path, output_path_len) };
+    if spend_units.contains(&0) || output_units.contains(&0) {
+        return Err(InitError::InvalidArgument);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let (spend_path, output_path) = (
+        Path::new(OsStr::from_bytes(spend_units)),
+        Path::new(OsStr::from_bytes(output_units)),
+    );
+    #[cfg(target_os = "windows")]
+    let (spend_path, output_path) = (
+        OsString::from_wide(spend_units),
+        OsString::from_wide(output_units),
+    );
+    #[cfg(target_os = "windows")]
+    let (spend_path, output_path) = (Path::new(&spend_path), Path::new(&output_path));
     lazy_static::initialize(&JUBJUB);
-
-    let spend_hash = unsafe { CStr::from_ptr(spend_hash) }
-        .to_str()
-        .expect("hash should be a valid string")
-        .to_string();
-
-    let output_hash = unsafe { CStr::from_ptr(output_hash) }
-        .to_str()
-        .expect("hash should be a valid string")
-        .to_string();
-
-    // Load from each of the paths
-    let spend_fs = File::open(spend_path).expect("couldn't load Sapling spend parameters file");
-    let output_fs = File::open(output_path).expect("couldn't load Sapling output parameters file");
-
-    let mut spend_fs = hashreader::HashReader::new(BufReader::with_capacity(1024 * 1024, spend_fs));
-    let mut output_fs =
-        hashreader::HashReader::new(BufReader::with_capacity(1024 * 1024, output_fs));
-
-    // Deserialize params
-    let spend_params = Parameters::<Bls12>::read(&mut spend_fs, false)
-        .expect("couldn't deserialize Sapling spend parameters file");
-    let output_params = Parameters::<Bls12>::read(&mut output_fs, false)
-        .expect("couldn't deserialize Sapling spend parameters file");
-
-
-    // There is extra stuff (the transcript) at the end of the parameter file which is
-    // used to verify the parameter validity, but we're not interested in that. We do
-    // want to read it, though, so that the BLAKE2b computed afterward is consistent
-    // with `b2sum` on the files.
-    let mut sink = io::sink();
-    io::copy(&mut spend_fs, &mut sink)
-        .expect("couldn't finish reading Sapling spend parameter file");
-    io::copy(&mut output_fs, &mut sink)
-        .expect("couldn't finish reading Sapling output parameter file");
-
-    if spend_fs.into_hash() != spend_hash {
-        panic!("Sapling spend parameter file is not correct, please clean your `~/.zcash-params/` and re-run `fetch-params`.");
-    }
-
-    if output_fs.into_hash() != output_hash {
-        panic!("Sapling output parameter file is not correct, please clean your `~/.zcash-params/` and re-run `fetch-params`.");
-    }
-
-    // Prepare verifying keys
-    let spend_vk = prepare_verifying_key(&spend_params.vk);
-    let output_vk = prepare_verifying_key(&output_params.vk);
-
-    // Caller is responsible for calling this function once, so
-    // these global mutations are safe.
-    unsafe {
-        SAPLING_SPEND_PARAMS = Some(spend_params);
-        SAPLING_OUTPUT_PARAMS = Some(output_params);
-
-        SAPLING_SPEND_VK = Some(spend_vk);
-        SAPLING_OUTPUT_VK = Some(output_vk);
-    }
+    SAPLING_PARAMETERS.initialize(spend_path, spend_hash, output_path, output_hash)
 }
 
 #[no_mangle]
@@ -644,6 +625,11 @@ pub extern "system" fn librustzcash_sapling_check_spend(
     spend_auth_sig: *const [c_uchar; 64],
     sighash_value: *const [c_uchar; 32],
 ) -> bool {
+    let parameters = match SAPLING_PARAMETERS.get() {
+        Some(parameters) => parameters,
+        None => return false,
+    };
+
     // Deserialize the value commitment
     let cv = match edwards::Point::<Bls12, Unknown>::read(&(unsafe { &*cv })[..], &JUBJUB) {
         Ok(p) => p,
@@ -737,7 +723,7 @@ pub extern "system" fn librustzcash_sapling_check_spend(
 
     // Verify the proof
     match verify_proof(
-        unsafe { SAPLING_SPEND_VK.as_ref() }.unwrap(),
+        &parameters.spend_vk,
         &zkproof,
         &public_input[..],
     ) {
@@ -759,6 +745,11 @@ pub extern "system" fn librustzcash_sapling_check_spend_new(
     spend_auth_sig: *const [c_uchar; 64],
     sighash_value: *const [c_uchar; 32],
 ) -> bool {
+    let parameters = match SAPLING_PARAMETERS.get() {
+        Some(parameters) => parameters,
+        None => return false,
+    };
+
     // Deserialize the value commitment
     let cv = match edwards::Point::<Bls12, Unknown>::read(&(unsafe { &*cv })[..], &JUBJUB) {
         Ok(p) => p,
@@ -843,7 +834,7 @@ pub extern "system" fn librustzcash_sapling_check_spend_new(
 
     // Verify the proof
     match verify_proof(
-        unsafe { SAPLING_SPEND_VK.as_ref() }.unwrap(),
+        &parameters.spend_vk,
         &zkproof,
         &public_input[..],
     ) {
@@ -863,6 +854,11 @@ pub extern "system" fn librustzcash_sapling_check_output(
     epk: *const [c_uchar; 32],
     zkproof: *const [c_uchar; GROTH_PROOF_SIZE],
 ) -> bool {
+    let parameters = match SAPLING_PARAMETERS.get() {
+        Some(parameters) => parameters,
+        None => return false,
+    };
+
     // Deserialize the value commitment
     let cv = match edwards::Point::<Bls12, Unknown>::read(&(unsafe { &*cv })[..], &JUBJUB) {
         Ok(p) => p,
@@ -922,7 +918,7 @@ pub extern "system" fn librustzcash_sapling_check_output(
 
     // Verify the proof
     match verify_proof(
-        unsafe { SAPLING_OUTPUT_VK.as_ref() }.unwrap(),
+        &parameters.output_vk,
         &zkproof,
         &public_input[..],
     ) {
@@ -941,6 +937,11 @@ pub extern "system" fn librustzcash_sapling_check_output_new(
     epk: *const [c_uchar; 32],
     zkproof: *const [c_uchar; GROTH_PROOF_SIZE],
 ) -> bool {
+    let parameters = match SAPLING_PARAMETERS.get() {
+        Some(parameters) => parameters,
+        None => return false,
+    };
+
     // Deserialize the value commitment
     let cv = match edwards::Point::<Bls12, Unknown>::read(&(unsafe { &*cv })[..], &JUBJUB) {
         Ok(p) => p,
@@ -990,7 +991,7 @@ pub extern "system" fn librustzcash_sapling_check_output_new(
 
     // Verify the proof
     match verify_proof(
-        unsafe { SAPLING_OUTPUT_VK.as_ref() }.unwrap(),
+        &parameters.output_vk,
         &zkproof,
         &public_input[..],
     ) {
@@ -1365,6 +1366,11 @@ pub extern "system" fn librustzcash_sapling_output_proof(
     cv: *mut [c_uchar; 32],
     zkproof: *mut [c_uchar; GROTH_PROOF_SIZE],
 ) -> bool {
+    let parameters = match SAPLING_PARAMETERS.get() {
+        Some(parameters) => parameters,
+        None => return false,
+    };
+
     // Grab `esk`, which the caller should have constructed for the DH key exchange.
     let esk = match Fs::from_repr(read_fs(&(unsafe { &*esk })[..])) {
         Ok(p) => p,
@@ -1434,7 +1440,7 @@ pub extern "system" fn librustzcash_sapling_output_proof(
     // Create proof
     let proof = create_random_proof(
         instance,
-        unsafe { SAPLING_OUTPUT_PARAMS.as_ref() }.unwrap(),
+        &parameters.output,
         &mut rng,
     ).expect("proving should not fail");
 
@@ -1589,6 +1595,11 @@ pub extern "system" fn librustzcash_sapling_spend_proof(
     rk_out: *mut [c_uchar; 32],
     zkproof: *mut [c_uchar; GROTH_PROOF_SIZE],
 ) -> bool {
+    let parameters = match SAPLING_PARAMETERS.get() {
+        Some(parameters) => parameters,
+        None => return false,
+    };
+
 
     let mut rng = OsRng::new().expect("should be able to construct RNG");
 
@@ -1755,7 +1766,7 @@ pub extern "system" fn librustzcash_sapling_spend_proof(
     // Create proof
     let proof = create_random_proof(
         instance,
-        unsafe { SAPLING_SPEND_PARAMS.as_ref() }.unwrap(),
+        &parameters.spend,
         &mut rng,
     ).expect("proving should not fail");
 
@@ -1787,7 +1798,7 @@ pub extern "system" fn librustzcash_sapling_spend_proof(
 
     // Verify the proof
     match verify_proof(
-        unsafe { SAPLING_SPEND_VK.as_ref() }.unwrap(),
+        &parameters.spend_vk,
         &proof,
         &public_input[..],
     ) {

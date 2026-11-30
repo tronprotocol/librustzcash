@@ -22,9 +22,43 @@ extern "C" {
 
     bool librustzcash_ivk_to_pkd(const unsigned char *ivk, const unsigned char *diversifier, unsigned char *result);
 
-    /// Loads the zk-SNARK parameters into memory and saves
-    /// paths as necessary. Only called once.
+    /// Legacy ABI: initialization failure aborts the process. New callers must
+    /// use the checked entry point below and propagate its error to the caller.
     void librustzcash_init_zksnark_params(
+        const codeunit* spend_path,
+        size_t spend_path_len,
+        const char* spend_hash,
+        const codeunit* output_path,
+        size_t output_path_len,
+        const char* output_hash
+    );
+
+    enum librustzcash_init_status {
+        LIBRUSTZCASH_INIT_OK = 0,
+        LIBRUSTZCASH_INIT_INVALID_ARGUMENT = 1,
+        LIBRUSTZCASH_INIT_IO_ERROR = 2,
+        LIBRUSTZCASH_INIT_TOO_LARGE = 3,
+        LIBRUSTZCASH_INIT_HASH_MISMATCH = 4,
+        LIBRUSTZCASH_INIT_INVALID_PARAMETERS = 5,
+        LIBRUSTZCASH_INIT_ALREADY_INITIALIZED = 6,
+        LIBRUSTZCASH_INIT_UNAVAILABLE = 7
+    };
+
+    /// Loads Sapling parameters and publishes both parameter sets and their
+    /// verification keys together. Returns a librustzcash_init_status value.
+    /// Expected input, I/O, hash and parsing failures return an error, not panic.
+    /// Failure publishes nothing and permits retry; an existing set is retained.
+    /// Concurrent initialization is serialized. Repeating the same hash pair is
+    /// successful without reopening files; a different pair is rejected.
+    /// Each file is limited to 64 MiB, including its transcript. Its complete
+    /// snapshot is hashed before those same bytes are parsed.
+    /// Paths must point to readable codeunit arrays of the stated lengths (bytes
+    /// on Unix, UTF-16 units on Windows), nonempty and without embedded NULs.
+    /// Hashes must be valid NUL-terminated strings of 128 lowercase hex digits.
+    /// Null pointers are rejected; other invalid pointers remain caller errors.
+    /// The caller must treat nonzero status as initialization failure and must
+    /// not mark initialization complete or start services requiring parameters.
+    uint32_t librustzcash_init_zksnark_params_checked(
         const codeunit* spend_path,
         size_t spend_path_len,
         const char* spend_hash,
