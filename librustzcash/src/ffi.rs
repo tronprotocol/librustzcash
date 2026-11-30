@@ -639,11 +639,17 @@ pub extern "system" fn librustzcash_sapling_output_proof(
             boundary::invalid_argument();
             return false;
         }
+        // Admission precedes circuit synthesis, output writes and context copying.
+        let worker = match proving_resources::acquire(proving_resources::Kind::Output) {
+            Some(worker) => worker,
+            None => return false,
+        };
         let mut cv_local = [0u8; 32];
         let mut zkproof_local = [0u8; GROTH_PROOF_SIZE];
         let mut ctx_local = unsafe { (*ctx).clone() };
         let value = librustzcash_sapling_output_proof_impl(
             &mut ctx_local,
+            &worker,
             esk,
             diversifier,
             pk_d,
@@ -748,12 +754,18 @@ pub extern "system" fn librustzcash_sapling_spend_proof(
             boundary::invalid_argument();
             return false;
         }
+        // Admission precedes circuit synthesis, output writes and context copying.
+        let worker = match proving_resources::acquire(proving_resources::Kind::Spend) {
+            Some(worker) => worker,
+            None => return false,
+        };
         let mut cv_local = [0u8; 32];
         let mut rk_out_local = [0u8; 32];
         let mut zkproof_local = [0u8; GROTH_PROOF_SIZE];
         let mut ctx_local = unsafe { (*ctx).clone() };
         let value = librustzcash_sapling_spend_proof_impl(
             &mut ctx_local,
+            &worker,
             ak,
             nsk,
             diversifier,

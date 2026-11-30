@@ -16,6 +16,7 @@ Sprout and Equihash are outside this change; their implementations are unchanged
 | 0 | No boundary error; still inspect the function's normal return value |
 | 1 | A Rust panic was caught |
 | 2 | A null argument was rejected by the boundary |
+| 3 | Sapling proving resource configuration is invalid |
 
 Every recoverable entry resets this status. Read it before making another Rust
 call on that thread. Panic returns `false` for boolean operations, null for

@@ -17,6 +17,8 @@ mod boundary_tests;
 #[macro_use]
 extern crate lazy_static;
 
+mod proving_resources;
+
 use pairing::{
     bls12_381::{Bls12, Fr, FrRepr},
     BitIterator, Field, PrimeField, PrimeFieldRepr,
@@ -39,7 +41,7 @@ use sapling_crypto::circuit::sprout::{self, TREE_DEPTH as SPROUT_TREE_DEPTH};
 const SAPLING_TREE_DEPTH: usize = 32;
 
 use bellman::groth16::{
-    create_random_proof, verify_proof, Parameters, PreparedVerifyingKey,
+    create_random_proof, create_random_proof_with_worker, verify_proof, Parameters, PreparedVerifyingKey,
     Proof,
 };
 
@@ -1322,6 +1324,7 @@ pub struct SaplingProvingContext {
 
 fn librustzcash_sapling_output_proof_impl(
     ctx: *mut SaplingProvingContext,
+    worker: &bellman::multicore::Worker,
     esk: *const [c_uchar; 32],
     diversifier: *const [c_uchar; 11],
     pk_d: *const [c_uchar; 32],
@@ -1402,10 +1405,11 @@ fn librustzcash_sapling_output_proof_impl(
     };
 
     // Create proof
-    let proof = create_random_proof(
+    let proof = create_random_proof_with_worker(
         instance,
         &parameters.output,
         &mut rng,
+        worker,
     ).expect("proving should not fail");
 
     // Write the proof out to the caller
@@ -1544,6 +1548,7 @@ fn librustzcash_sapling_binding_sig_impl(
 
 fn librustzcash_sapling_spend_proof_impl(
     ctx: *mut SaplingProvingContext,
+    worker: &bellman::multicore::Worker,
     ak: *const [c_uchar; 32],
     nsk: *const [c_uchar; 32],
     diversifier: *const [c_uchar; 11],
@@ -1725,10 +1730,11 @@ fn librustzcash_sapling_spend_proof_impl(
     };
 
     // Create proof
-    let proof = create_random_proof(
+    let proof = create_random_proof_with_worker(
         instance,
         &parameters.spend,
         &mut rng,
+        worker,
     ).expect("proving should not fail");
 
     // Try to verify the proof:

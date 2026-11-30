@@ -13,6 +13,10 @@ pub(crate) fn invalid_argument() {
     LAST_ERROR.with(|error| error.set(2));
 }
 
+pub(crate) fn resource_config_error() {
+    LAST_ERROR.with(|error| error.set(3));
+}
+
 /// Read and clear the calling thread's status before making another FFI call.
 #[no_mangle]
 pub extern "system" fn librustzcash_take_last_error() -> u32 {

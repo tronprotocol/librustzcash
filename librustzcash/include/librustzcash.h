@@ -13,7 +13,8 @@ extern "C" {
     enum librustzcash_ffi_error {
         LIBRUSTZCASH_FFI_OK = 0,
         LIBRUSTZCASH_FFI_PANIC = 1,
-        LIBRUSTZCASH_FFI_INVALID_ARGUMENT = 2
+        LIBRUSTZCASH_FFI_INVALID_ARGUMENT = 2,
+        LIBRUSTZCASH_FFI_RESOURCE_CONFIG = 3
     };
 
     /// Checked and non-void Sapling/ZIP32/utility entries contain unwinding Rust
@@ -26,6 +27,15 @@ extern "C" {
     /// Output arrays and mutable contexts are committed only on success.
     /// Non-null pointers still require valid storage and exclusive context use.
     uint32_t librustzcash_take_last_error();
+
+    /// Sapling Spend/Output proving shares process-wide admission limits.
+    /// Capacity exhaustion returns false without changing outputs or context;
+    /// it does not enqueue the request or consume verification capacity.
+    /// Startup environment (read once at first proof): MAX_PROOFS 2 (1..8),
+    /// MEMORY_BUDGET_MIB 256 (128..4096), WORKER_THREADS 2 (1..8), each prefixed
+    /// TRON_SAPLING_. Spend reserves 256 MiB; Output reserves 128 MiB.
+    /// These are working-set admission estimates, not a process RSS hard cap.
+    /// Invalid configuration sets FFI_RESOURCE_CONFIG and refuses proving.
 
     void librustzcash_to_scalar(const unsigned char *input, unsigned char *result);
 
