@@ -194,6 +194,9 @@ extern "C" {
     /// This function (using the proving context) constructs an Output
     /// proof given the necessary witness information. It outputs `cv`
     /// and the `zkproof`.
+    /// Rejects the identity recipient public key and a zero ephemeral secret.
+    /// These produce a public encryption shared secret. Rejection returns false
+    /// without changing the context or outputs; historical verification is unchanged.
     bool librustzcash_sapling_output_proof(
         void *ctx,
         const unsigned char *esk,

@@ -1344,6 +1344,11 @@ fn librustzcash_sapling_output_proof_impl(
         Err(_) => return false,
     };
 
+    // A zero ephemeral secret makes the encryption shared secret public.
+    if esk.is_zero() {
+        return false;
+    }
+
     // Grab the diversifier from the caller.
     let diversifier = sapling_crypto::primitives::Diversifier(unsafe { *diversifier });
 
@@ -1352,6 +1357,13 @@ fn librustzcash_sapling_output_proof_impl(
         Ok(p) => p,
         Err(_) => return false,
     };
+
+    // Reject the identity before constructing new outputs. Subgroup membership
+    // alone accepts it, but key agreement would produce a public shared secret.
+    // Keep note reading and verification rules unchanged for historical outputs.
+    if pk_d == edwards::Point::zero() {
+        return false;
+    }
 
     // pk_d should be prime order.
     let pk_d = match pk_d.as_prime_order(&JUBJUB) {
