@@ -12,5 +12,5 @@ members = [
 
 [profile.release]
 lto = true
-panic = 'abort'
+panic = 'unwind'
 codegen-units = 1

@@ -71,6 +71,21 @@ pub struct WorkerFuture<T, E> {
     future: CpuFuture<T, E>
 }
 
+// Exercised by a separate release test artifact, never by production builds.
+#[cfg(feature = "ffi-panic-test")]
+pub fn test_worker_panic(scoped: bool) {
+    let worker = Worker::new_with_cpus(2);
+    if scoped {
+        worker.scope(2, |scope, _| {
+            scope.spawn(|| panic!("injected scoped worker panic"));
+        });
+    } else {
+        let _ = worker.compute(|| -> Result<(), ()> {
+            panic!("injected CPU pool panic")
+        }).wait();
+    }
+}
+
 impl<T: Send + 'static, E: Send + 'static> Future for WorkerFuture<T, E> {
     type Item = T;
     type Error = E;
